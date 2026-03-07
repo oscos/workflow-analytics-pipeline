@@ -1,0 +1,67 @@
+services:
+  db:
+    image: postgres:16
+    container_name: workflow-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./sql:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  pgadmin:
+    image: dpage/pgadmin4:8
+    container_name: workflow-pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD}
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+
+  app:
+    build:
+      context: ./app
+    container_name: workflow-app
+    environment:
+      DB_URL: ${DB_URL}
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  etl:
+    image: python:3.12-slim
+    container_name: workflow-etl
+    working_dir: /work
+    environment:
+      DB_URL: ${DB_URL}
+    volumes:
+      - ./src:/work/src
+      - ./sql:/work/sql
+    depends_on:
+      db:
+        condition: service_healthy
+    command: >
+      bash -lc "
+      pip install --no-cache-dir sqlalchemy psycopg[binary] pandas &&
+      python /work/src/generate_and_load.py
+      "
+    profiles: ["etl"]  # only runs when explicitly enabled
+
+volumes:
+  pgdata:
+  pgadmin_data:
